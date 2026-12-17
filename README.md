@@ -1,96 +1,110 @@
-# Fault-tolerant storage in Go
+# Distributed Systems in Go
 
-A client sends a write. The server applies it, but the reply never arrives. Can the client safely try again? What if the key moves to another group of servers before the retry?
+**Raft consensus, replicated storage and shard migration**
 
-I built a versioned key/value store, replicated it with Raft and extended it to move shards between replica groups. The same question comes up at every layer. **What evidence survives a failure, and what can the next participant safely infer from it?**
+Independent implementation of the five laboratory assignments in [MIT 6.5840 Distributed Systems](https://pdos.csail.mit.edu/6.5840/)
 
-[Shard migration](#moving-a-shard-when-the-reply-is-lost) · [Raft regression](#why-two-out-of-four-was-a-bug) · [Test record](docs/verification.txt) · [Five lab designs](docs/design.md)
+I implemented a versioned key/value service and extended it to support replication, log compaction and dynamic shard placement. My principal design constraint was to preserve the order of writes across two distinct events, a change of leader within a replica group and a change of ownership between groups. I evaluated both cases under the course failure model and added targeted tests for quorum selection and recovery during migration.
 
-## Moving a shard when the reply is lost
+![Shard ownership at four recovery points. Only A, neither group, only B, and only B accept writes in successive states.](assets/migration.png)
 
-The critical rule is that **at most one group may accept writes to a shard**. My [controller](src/shardkv1/shardctrler/shardctrler.go) keeps two configurations in a versioned store. Clients read the current mapping. A replacement controller also reads the pending mapping to find work left by its predecessor.
+*Figure 1. States recovered from snapshots of two shard servers. The interval without a writable owner is the availability cost of freezing the source before transfer. Each column represents a separate [replay test](docs/handoff-replay.txt).*
 
-Consider a move from A to B. B has installed the shard when the controller loses the reply and stops. This is a worked example of the recovery path.
+[Implementation notes](docs/design.md) · [Test record](docs/verification.txt) · [Quorum regression](docs/quorum-regression.txt) · [Reproduction](#reproduction)
 
-```mermaid
-sequenceDiagram
-    participant M as Metadata
-    participant C as Controller
-    participant A as Group A
-    participant B as Group B
-    C->>M: Record pending configuration 8
-    C->>A: Freeze shard for 8
-    A-->>C: Values and key versions
-    C->>B: Install for 8
-    B--xC: Reply lost
-    Note over C: Controller restarts
-    C->>M: Read current 7 and pending 8
-    C->>A: Freeze again for 8
-    A-->>C: Same frozen data
-    C->>B: Install again for 8
-    B-->>C: Already installed
-    C->>A: Delete old copy
-    C->>M: Publish 8 after all moves finish
-```
+## 1. Implementation and evaluation
 
-The [shard state machine](src/shardkv1/shardgrp/server.go) makes the retry safe. A frozen source can still answer reads and export its state again. It refuses writes. The destination checks the configuration number before replacing any data. An install for the same or an older configuration returns success without overwriting local state.
+The five labs share a failure model in which a remote call may take effect even when the caller receives no reply. In MapReduce this leads to repeated execution. In the storage service it affects conditional writes, command completion and ownership transfer. I used a different identifier for each of these cases because each identifier has a different lifetime.
 
-There is a cost to this ordering. A client using configuration 7 can reach a frozen shard, refresh its routing and still see 7. One slow transfer delays publication for every shard in the change. The metadata store is also a single-node service in this lab. Replicating the shard groups leaves that dependency in place.
+| Lab | Implementation | Principal failure case | Tests passed |
+| --- | --- | --- | ---: |
+| 1 | [MapReduce](src/mr/) | A worker reports completion after reassignment | 7 |
+| 2 | [Versioned KV](src/kvsrv1/) and [lock](src/kvsrv1/lock/lock.go) | A write succeeds but the reply is lost | 10 |
+| 3 | [Raft, parts A–D](src/raft1/raft.go) | Replicas diverge after partition or restart | 30 |
+| 4 | [State machine](src/kvraft1/rsm/rsm.go) and [replicated KV](src/kvraft1/) | A new leader replaces a pending command | 30 |
+| 5 | [Sharded KV, parts A–C](src/shardkv1/) and [configuration](src/shardkv1/shardcfg/) | A controller stops during a transfer | 24 |
 
-## Following one write through the system
+The [recorded run](docs/verification.txt) passed **101 top-level tests with Go's race detector enabled**, including two additional quorum tests. Lab 4 comprises eight state-machine tests and 22 service tests. Lab 5 comprises 23 service tests and one configuration test. The subsequent snapshot replay experiment in Section 4 is reported separately.
 
-| Point of failure | What the implementation checks |
+### Task attempts and conditional writes
+
+In [MapReduce](src/mr/coordinator.go), I assign a version to each dispatch. The coordinator accepts completion only for the active attempt. The [worker](src/mr/worker.go) publishes its output with a rename, so readers avoid partially written files. Two attempts can still write to the same final path. The design therefore relies on deterministic task output.
+
+The [KV client](src/kvsrv1/client.go) faces a stricter requirement. If a retry encounters a version conflict, the previous attempt may have committed or a concurrent writer may have advanced the version. Returning `ErrMaybe` preserves that distinction for the caller. Repeating an unconditional write would discard it.
+
+| Lab 1 · Parallel execution and worker failure | Lab 2 · Versioned writes | Lab 2 · Lock contention |
+| :---: | :---: | :---: |
+| [![MapReduce terminal output](assets/lab1-mapreduce-test.png)](assets/lab1-mapreduce-test.png) | [![Versioned KV terminal output](assets/lab2-kvsrv1.png)](assets/lab2-kvsrv1.png) | [![Concurrent lock terminal output](assets/lab2-lock1.png)](assets/lab2-lock1.png) |
+
+*Figure 2. Original terminal captures from the first two labs. The images open at full resolution. Timings throughout the screenshot collection belong to earlier runs.*
+
+## 2. Consensus and recovery
+
+I implemented leader election, log replication, conflict recovery, persistent state and snapshot installation in [Raft](src/raft1/raft.go). Term and index information in a rejection lets the leader skip conflicting prefixes. If a follower needs entries that have already been compacted, the leader sends a snapshot and resumes replication at its boundary.
+
+### A counterexample for even-sized groups
+
+The initial implementation passed the [99-test run](docs/race-tests.txt). Reviewing the commit rule exposed a safety defect that those executions missed. For a four-member group with replicated indices `[2, 1, 0, 2]`, the upper median is 2. Only two members have stored that entry. A different pair could form the same apparent quorum without sharing a replica.
+
+![Replication matrix showing three copies of index 1 and two copies of index 2. Only index 1 meets the threshold.](assets/quorum.png)
+
+*Figure 3. [Observed counterexample](docs/quorum-regression.txt) for two entries in the current term. The old calculation returned index 2. The corrected calculation returns index 1.*
+
+A strict majority requires `q = floor(n / 2) + 1` replicas. The [corrected rule](https://github.com/Fang-creater/MIT-6.824/commit/338f9fe) takes the q-th largest replicated index and applies Raft's current-term condition. The [independent test](src/raft1/quorum_test.go) counts acknowledgements for each candidate directly. With a two-entry leader log and follower prefixes of length zero, one or two, it checks **3,279 combinations** for groups of two to eight replicas under both current-term and previous-term conditions.
+
+| 3A · Leader election | 3B · Log replication | 3C · Persistence |
+| :---: | :---: | :---: |
+| [![Election tests](assets/lab3-3a-election.png)](assets/lab3-3a-election.png) | [![Replication tests](assets/lab3-3b-replication.png)](assets/lab3-3b-replication.png) | [![Persistence tests](assets/lab3-3c-persist.png)](assets/lab3-3c-persist.png) |
+
+*Figure 4. Selected Raft test runs. The [complete Raft capture](assets/lab3-full.png) includes snapshot installation and restart tests in Part 3D.*
+
+## 3. Replicated state machine
+
+I separated command submission from the application of committed entries. The [state machine](src/kvraft1/rsm/rsm.go) holds its lock across the call to `Start` and the registration of a waiting client. This prevents a fast commit from reaching the application before the waiter exists.
+
+A log index identifies a position, but an uncommitted command can be replaced at that position after an election. I therefore compare the proposing server and operation identifier before returning a result. If either differs, the original caller retries. A single reader applies committed operations in order.
+
+With compaction enabled, the service begins snapshotting when persistent Raft state reaches 90% of its configured limit. Restoring a snapshot recovers the application state and the last applied index. A caller whose pending entry is covered by an incoming snapshot must retry because the original reply is unavailable.
+
+## 4. Shard migration under interruption
+
+I separated the **current configuration** used for routing from the **pending configuration** used for recovery. A conditional write to the metadata store resolves competing proposals. Several controllers can subsequently resume the same pending change. The [shard servers](src/shardkv1/shardgrp/server.go) must therefore tolerate repeated operations.
+
+The [controller](src/shardkv1/shardctrler/shardctrler.go) freezes the source, installs the values and versions at the destination, deletes the source copy and publishes the new configuration after all transfers finish. During the freeze, the source can answer reads. It rejects writes so that the exported state remains stable.
+
+The [replay experiment](src/shardkv1/shardgrp/handoff_test.go) restores two fresh servers at each boundary in Figure 1. It then reissues the transfer and verifies the value and version after three potentially destructive events.
+
+| Event | Property checked |
 | --- | --- |
-| The reply to a conditional write disappears | The [KV client](src/kvsrv1/client.go) retries with the original version. A later version conflict can mean the first attempt succeeded or a competing writer won. The client reports `ErrMaybe` in that case. |
-| A leader loses its uncommitted log entry | The [replicated state machine](src/kvraft1/rsm/rsm.go) checks the proposing server and operation ID before delivering a result. A replacement command can occupy the same log index. |
-| A follower falls behind the compacted log | [Raft](src/raft1/raft.go) transfers a snapshot when the missing prefix is no longer available. The service restores its state and resumes from the snapshot boundary. |
+| The destination installed the state before interruption | Replaying the transfer retains the original value at version 1. |
+| A delayed installation arrives after the destination accepts a write | The newer value at version 2 survives the duplicate installation. |
+| The shard returns to its original group, followed by a delayed deletion | The previous configuration cannot delete the returned shard. |
 
-Two details matter for concurrency. I hold the state machine lock across proposal and waiter registration so a fast commit cannot race ahead of the caller. A single reader then applies committed operations in order. With snapshotting enabled, it starts compacting at 90% of the configured limit. A waiter covered by an incoming snapshot retries because the snapshot lacks the original reply.
+The replay operates directly on state-machine methods. The course tests exercise the RPC path, controller failures and partitions. The [focused checks](docs/handoff-replay.txt) passed 100 repetitions of the same cases. These repetitions do not represent independent network schedules.
 
-## Why two out of four was a bug
+| Lab 4 · Replicated state machine and KV service | Lab 5 · Reconfiguration and controller recovery |
+| :---: | :---: |
+| [![Lab 4 original output](assets/lab4.png)](assets/lab4.png) | [![Lab 5 original output](assets/lab5.png)](assets/lab5.png) |
 
-The [earlier suite](docs/race-tests.txt) passed 99 tests. A later review found a case those executions missed. With four replicas, suppose the highest replicated indices are `[2, 0, 2, 0]`. Only two replicas have entry 2.
+*Figure 5. Original service-level tests, including snapshot recovery, concurrent clients and controller failure.*
 
-| Sorted indices | Original selection | Strict majority requires | Correct candidate |
-| --- | ---: | ---: | ---: |
-| `[0, 2, 2]` | 2 | 2 of 3 | 2 |
-| `[0, 0, 2, 2]` | 2 | 3 of 4 | 0 |
-| `[0, 1, 2, 2]` | 2 | 3 of 4 | 1 |
+### Availability limits
 
-The old code took the upper middle element. The [fix](https://github.com/Fang-creater/MIT-6.824/commit/338f9fe) takes the **q-th largest** replicated index, where `q = floor(n / 2) + 1`. The leader still checks the entry's term before advancing the commit index directly.
+A slow transfer delays publication of the entire configuration. The source can remain frozen while a client still reads the old routing table. In addition, the metadata store is the single-node KV service from Lab 2. Replication of the shard groups alone cannot preserve reconfiguration progress when that store is unavailable.
 
-The [regression test](src/raft1/quorum_test.go) computes the answer a second way. It counts acknowledgments for each entry. With two entries on the leader and zero, one or two on each follower, there are **3,279 possible combinations** across groups of two through eight. The test checks each combination with both current-term and previous-term entries. This isolates one decision in Raft. Network schedules, elections and crashes need separate tests.
+## Reproduction
 
-[Failing and passing output](docs/quorum-regression.txt) · [Commit calculation](src/raft1/raft.go#L683)
-
-## A different kind of retry in MapReduce
-
-In the separate [MapReduce scheduler](src/mr/coordinator.go), a timeout can leave two workers running the same task. An attempt number lets the coordinator reject a late completion report. The [worker](src/mr/worker.go) publishes output through a temporary file and rename, but two attempts still target the same final filename. The lab relies on deterministic output. A job with external side effects would need a stronger publication protocol.
-
-## Verification
-
-**101 top-level tests passed with the Go race detector enabled** in the [recorded run](docs/verification.txt). The four named subcases of the quorum test are counted once.
-
-| Component | Passed | Scenarios exercised |
-| --- | ---: | --- |
-| [MapReduce](src/mr/) | 7 | Parallel execution, worker crashes, output stability |
-| [Versioned KV and lock](src/kvsrv1/) | 10 | Concurrent writers, lost replies, mutual exclusion |
-| [Raft](src/raft1/) | 30 | Two quorum tests, elections, divergent logs, persistence, snapshots |
-| [Replicated state machine](src/kvraft1/rsm/) | 8 | Leader loss, replay, snapshots |
-| [Replicated KV](src/kvraft1/) | 22 | Partitions, restarts, unreliable delivery, linearizability checks |
-| [Sharded KV](src/shardkv1/) | 23 | Joins, leaves, controller recovery, competing controllers |
-| [Shard configuration](src/shardkv1/shardcfg/) | 1 | Configuration behavior |
-
-Run from the repository root on Linux with Go, GNU Make and a C compiler. The first command isolates the regression. The remaining two run the full set.
+Use Linux with Go, GNU Make and a C compiler. From the repository root, the first two commands run the focused checks. The remaining commands reproduce the packages in the 101-test record.
 
 ```bash
 go -C src test -race -count=1 -v ./raft1 -run '^TestCommit(Quorum|Frontiers)$'
+go -C src test -race -count=1 -v ./shardkv1/shardgrp -run '^TestHandoffReplay$'
 make -C src RUN="-count=1" all
 go -C src test -race -count=1 -v ./shardkv1/shardcfg
 ```
 
-The schedules are randomized. An earlier MapReduce run timed out on a Windows-mounted path. The Linux filesystem run passed with the same ten-second task timeout. Those observations alone do not establish the cause.
+The tests use randomized schedules. I used the Linux filesystem in WSL2 for the full run after a MapReduce timeout on a Windows-mounted path. Both runs used the same ten-second task timeout. With Matplotlib installed, `python docs/plot_evidence.py` rebuilds Figures 1 and 3 from the test records.
 
-## Project context
+## Attribution
 
-I implemented the protocols as an independent study of the [MIT 6.5840 Distributed Systems labs](https://pdos.csail.mit.edu/6.5840/). The course supplies the RPC simulator, serialization helpers, interfaces, starter programs and test harness. The [design notes](docs/design.md) describe each component. The later quorum review, fix, regression tests and documentation used AI assistance. Results are local and carry no MIT grade or enrollment claim.
+The [MIT laboratories](https://pdos.csail.mit.edu/6.5840/schedule.html) supply the simulator, serialization library, interfaces, starter programs and test harness. My implementation covers the scheduling, replication and storage protocols. The later quorum correction, targeted regression tests, figures and documentation were developed with AI assistance. All results are local measurements from independent study.

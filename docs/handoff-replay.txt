@@ -1,0 +1,26 @@
+# Focused replay and quorum regressions | Go -race | WSL2 | d3b9b26
+# Relative to src. Only Go output is shown.
+# Each replay subtest restores two fresh shard servers from snapshots.
+# The 100 repeats exercise the same state transitions and quorum fixtures.
+
+$ go test -race -count=1 -v ./shardkv1/shardgrp -run '^TestHandoffReplay$'
+=== RUN   TestHandoffReplay
+=== RUN   TestHandoffReplay/before_freeze
+    handoff_test.go:81: restored before_freeze A=Serving B=Absent
+=== RUN   TestHandoffReplay/after_freeze
+    handoff_test.go:81: restored after_freeze A=Frozen B=Absent
+=== RUN   TestHandoffReplay/after_install
+    handoff_test.go:81: restored after_install A=Frozen B=Serving
+=== RUN   TestHandoffReplay/after_delete
+    handoff_test.go:81: restored after_delete A=Absent B=Serving
+--- PASS: TestHandoffReplay (0.01s)
+    --- PASS: TestHandoffReplay/before_freeze (0.00s)
+    --- PASS: TestHandoffReplay/after_freeze (0.00s)
+    --- PASS: TestHandoffReplay/after_install (0.00s)
+    --- PASS: TestHandoffReplay/after_delete (0.00s)
+PASS
+ok  	6.5840/shardkv1/shardgrp	1.035s
+
+$ go test -race -count=100 ./raft1 ./shardkv1/shardgrp -run '^(TestCommitQuorum|TestCommitFrontiers|TestHandoffReplay)$'
+ok  	6.5840/raft1	2.188s
+ok  	6.5840/shardkv1/shardgrp	1.444s
