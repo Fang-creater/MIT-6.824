@@ -1,2 +1,6 @@
 pkg/
 *-handin.tar.gz
+
+# Course MapReduce tests create these inside src/mr/.
+src/mr/mr-out-*
+src/mr/mr-tmp-*/
