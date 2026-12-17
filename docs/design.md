@@ -1,6 +1,6 @@
 # Design notes for the five labs
 
-[Project overview](../README.md) · [Race-detector results](race-tests.txt)
+[Project overview](../README.md) · [Race-detector results](verification.txt)
 
 These notes describe the implementation and the assumptions of the lab model. Screenshots below are historical. The linked text record contains the latest test run.
 
@@ -210,7 +210,7 @@ To move a shard from one group to another, the controller performs the following
 3. Delete the frozen source copy.
 4. Publish the new configuration only after every shard move completes.
 
-Frozen shards continue to serve reads but reject writes. Migration RPCs include a configuration number; per-shard fencing rejects obsolete, duplicate, or reordered migration attempts. The controller records both a visible configuration and a pending configuration. On restart, it resumes an unfinished pending change. Competing controllers use conditional writes to claim a pending configuration, ensuring that only one controller advances a given change.
+Frozen shards continue to serve reads but reject writes. Migration RPCs include a configuration number; the shard server can acknowledge a repeated install without overwriting the installed state. The controller records both a visible configuration and a pending configuration. On restart, it resumes an unfinished pending change. A conditional write resolves competing proposals. Controllers that discover the same pending configuration can both resume it, so the group operations must tolerate replay.
 
 The top-level shard client resolves a key to a shard, queries the controller for the owning group, and refreshes its configuration when it receives `ErrWrongGroup`.
 
@@ -231,7 +231,7 @@ The top-level shard client resolves a key to a shard, queries the controller for
 
 The migration order is selected to prevent two groups from accepting writes for the same shard. Before the controller publishes the new configuration, the old owner has frozen the shard and the new owner has installed its state. Thus, clients using the old configuration are directed to a frozen source that rejects writes, while clients cannot use the new destination until the configuration becomes visible. Configuration-number fencing makes all migration operations idempotent with respect to retries and safe under delayed messages.
 
-A controller can stop while a migration is in progress. Persisting a pending configuration provides a durable reconfiguration intent; a subsequent controller instance can finish the transfer before publishing it. Conditional writes to the pending key serialize competing controllers without introducing a separate consensus implementation. Together, these mechanisms distinguish three concerns that are often conflated in sharded systems: data movement, client-visible ownership, and controller leadership.
+A controller can stop while a migration is in progress. Persisting a pending configuration provides a durable reconfiguration intent; a subsequent controller instance can finish the transfer before publishing it. The conditional write selects a proposal. It does not grant an exclusive lease to one controller. Together, these mechanisms distinguish three concerns that are often conflated in sharded systems: data movement, client-visible ownership, and controller leadership.
 
 ## Build and test
 

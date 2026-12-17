@@ -1,0 +1,137 @@
+# Go test -race | 2026-12-17 | Go 1.26.8 linux/amd64 | WSL2
+# Tested source: 338f9fea1fdddb200695b042ef786e2cccd72664
+# The four Make invocations ran in parallel in a clean checkout on Linux.
+# The shardcfg package was checked separately at the same revision.
+# Commands shown relative to src. Only result lines are retained.
+# 101 top-level passes. The four indented subtests belong to TestCommitQuorum.
+
+$ make -k RUN=-count=1 raft1
+--- PASS: TestCommitQuorum (0.00s)
+    --- PASS: TestCommitQuorum/half_of_four (0.00s)
+    --- PASS: TestCommitQuorum/three_of_four (0.00s)
+    --- PASS: TestCommitQuorum/different_frontiers (0.00s)
+    --- PASS: TestCommitQuorum/two_of_three (0.00s)
+--- PASS: TestCommitFrontiers (0.02s)
+--- PASS: TestInitialElection3A (3.51s)
+--- PASS: TestReElection3A (5.32s)
+--- PASS: TestManyElections3A (6.32s)
+--- PASS: TestBasicAgree3B (0.84s)
+--- PASS: TestRPCBytes3B (1.64s)
+--- PASS: TestFollowerFailure3B (4.73s)
+--- PASS: TestLeaderFailure3B (5.34s)
+--- PASS: TestFailAgree3B (5.62s)
+--- PASS: TestFailNoAgree3B (3.75s)
+--- PASS: TestConcurrentStarts3B (1.03s)
+--- PASS: TestRejoin3B (4.44s)
+--- PASS: TestBackup3B (17.34s)
+--- PASS: TestCount3B (2.34s)
+--- PASS: TestPersist13C (4.58s)
+--- PASS: TestPersist23C (14.76s)
+--- PASS: TestPersist33C (1.96s)
+--- PASS: TestFigure83C (38.96s)
+--- PASS: TestUnreliableAgree3C (1.85s)
+--- PASS: TestFigure8Unreliable3C (39.70s)
+--- PASS: TestReliableChurn3C (17.53s)
+--- PASS: TestUnreliableChurn3C (17.15s)
+--- PASS: TestSnapshotBasic3D (3.93s)
+--- PASS: TestSnapshotInstall3D (40.64s)
+--- PASS: TestSnapshotInstallUnreliable3D (45.22s)
+--- PASS: TestSnapshotInstallCrash3D (33.47s)
+--- PASS: TestSnapshotInstallUnCrash3D (39.15s)
+--- PASS: TestSnapshotAllCrash3D (11.62s)
+--- PASS: TestSnapshotInit3D (3.52s)
+PASS
+ok 6.5840/raft1 377.314s
+
+$ make -k RUN=-count=1 rsm1 kvraft1
+--- PASS: TestBasic4A (1.42s)
+--- PASS: TestConcurrent4A (0.63s)
+--- PASS: TestLeaderFailure4A (1.54s)
+--- PASS: TestLeaderPartition4A (2.88s)
+--- PASS: TestRestartReplay4A (13.05s)
+--- PASS: TestShutdown4A (10.34s)
+--- PASS: TestRestartSubmit4A (24.17s)
+--- PASS: TestSnapshot4C (1.55s)
+PASS
+ok 6.5840/kvraft1/rsm 56.608s
+--- PASS: TestBasic4B (3.75s)
+--- PASS: TestSpeed4B (16.84s)
+--- PASS: TestConcurrent4B (4.05s)
+--- PASS: TestUnreliable4B (4.89s)
+--- PASS: TestOnePartition4B (4.37s)
+--- PASS: TestManyPartitionsOneClient4B (12.10s)
+--- PASS: TestManyPartitionsManyClients4B (16.87s)
+--- PASS: TestPersistOneClient4B (8.56s)
+--- PASS: TestPersistConcurrent4B (9.17s)
+--- PASS: TestPersistConcurrentUnreliable4B (9.46s)
+--- PASS: TestPersistPartition4B (14.83s)
+--- PASS: TestPersistPartitionUnreliable4B (15.80s)
+--- PASS: TestPersistPartitionUnreliableLinearizable4B (20.01s)
+--- PASS: TestSnapshotRPC4C (2.46s)
+--- PASS: TestSnapshotSize4C (3.53s)
+--- PASS: TestSpeed4C (4.28s)
+--- PASS: TestSnapshotRecover4C (8.41s)
+--- PASS: TestSnapshotRecoverManyClients4C (12.56s)
+--- PASS: TestSnapshotUnreliable4C (5.04s)
+--- PASS: TestSnapshotUnreliableRecover4C (9.53s)
+--- PASS: TestSnapshotUnreliableRecoverConcurrentPartition4C (18.00s)
+--- PASS: TestSnapshotUnreliableRecoverConcurrentPartitionLinearizable4C (17.71s)
+PASS
+ok 6.5840/kvraft1 223.241s
+
+$ make -k RUN=-count=1 shardkv
+--- PASS: TestInitQuery5A (0.11s)
+--- PASS: TestStaticOneShardGroup5A (3.37s)
+--- PASS: TestJoinBasic5A (9.08s)
+--- PASS: TestDeleteBasic5A (4.07s)
+--- PASS: TestJoinLeaveBasic5A (9.78s)
+--- PASS: TestManyJoinLeaveReliable5A (13.67s)
+--- PASS: TestManyJoinLeaveUnreliable5A (43.19s)
+--- PASS: TestShutdown5A (7.78s)
+--- PASS: TestProgressShutdown5A (5.23s)
+--- PASS: TestProgressJoin5A (9.54s)
+--- PASS: TestOneConcurrentClerkReliable5A (20.51s)
+--- PASS: TestManyConcurrentClerkReliable5A (23.22s)
+--- PASS: TestOneConcurrentClerkUnreliable5A (20.72s)
+--- PASS: TestManyConcurrentClerkUnreliable5A (21.84s)
+--- PASS: TestJoinLeave5B (5.66s)
+--- PASS: TestRecoverCtrler5B (23.09s)
+--- PASS: TestConcurrentReliable5C (30.35s)
+--- PASS: TestAcquireLockConcurrentUnreliable5C (21.64s)
+--- PASS: TestPartitionControllerJoin5C (5.87s)
+--- PASS: TestPartitionRecoveryReliableNoClerk5C (27.71s)
+--- PASS: TestPartitionRecoveryUnreliableNoClerk5C (53.07s)
+--- PASS: TestPartitionRecoveryReliableClerks5C (61.48s)
+--- PASS: TestPartitionRecoveryUnreliableClerks5C (61.20s)
+PASS
+ok 6.5840/shardkv1 483.215s
+
+$ make -k RUN=-count=1 mr kvsrv1 lock1
+--- PASS: TestWc (9.47s)
+--- PASS: TestIndexer (5.69s)
+--- PASS: TestMapParallel (8.03s)
+--- PASS: TestReduceParallel (9.02s)
+--- PASS: TestJobCount (12.03s)
+--- PASS: TestEarlyExit (7.03s)
+--- PASS: TestCrashWorker (74.14s)
+PASS
+ok 6.5840/mr 126.438s
+--- PASS: TestReliablePut (0.12s)
+--- PASS: TestPutConcurrentReliable (2.95s)
+--- PASS: TestMemPutManyClientsReliable (44.79s)
+--- PASS: TestUnreliableNet (6.98s)
+PASS
+ok 6.5840/kvsrv1 55.876s
+--- PASS: TestReliableBasic (0.12s)
+--- PASS: TestReliableNested (0.13s)
+--- PASS: TestOneClientReliable (2.11s)
+--- PASS: TestManyClientsReliable (2.34s)
+--- PASS: TestOneClientUnreliable (2.17s)
+--- PASS: TestManyClientsUnreliable (3.27s)
+PASS
+ok 6.5840/kvsrv1/lock 11.159s
+
+$ go test -race -count=1 -v ./shardkv1/shardcfg
+--- PASS: TestBasic (0.00s)
+PASS
+ok 6.5840/shardkv1/shardcfg 1.058s

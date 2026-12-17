@@ -1,0 +1,39 @@
+# Commit-index regression | 2026-12-17 | WSL2
+# Run from src with src/raft1/quorum_test.go from 338f9fe in both cases.
+$ go test -race -count=1 -v ./raft1 -run '^TestCommit(Quorum|Frontiers)$'
+
+# Before | raft.go at cc8bcf2
+=== RUN   TestCommitQuorum
+=== RUN   TestCommitQuorum/half_of_four
+    quorum_test.go:23: matchIndex=[2 0 2 0]: committed 2, want 0
+=== RUN   TestCommitQuorum/three_of_four
+=== RUN   TestCommitQuorum/different_frontiers
+    quorum_test.go:23: matchIndex=[2 1 0 2]: committed 2, want 1
+=== RUN   TestCommitQuorum/two_of_three
+--- FAIL: TestCommitQuorum (0.00s)
+    --- FAIL: TestCommitQuorum/half_of_four (0.00s)
+    --- PASS: TestCommitQuorum/three_of_four (0.00s)
+    --- FAIL: TestCommitQuorum/different_frontiers (0.00s)
+    --- PASS: TestCommitQuorum/two_of_three (0.00s)
+=== RUN   TestCommitFrontiers
+    quorum_test.go:66: matchIndex=[2 0]: committed 2, want 0
+--- FAIL: TestCommitFrontiers (0.00s)
+FAIL
+FAIL	6.5840/raft1	0.036s
+FAIL
+
+# After | raft.go at 338f9fe
+=== RUN   TestCommitQuorum
+=== RUN   TestCommitQuorum/half_of_four
+=== RUN   TestCommitQuorum/three_of_four
+=== RUN   TestCommitQuorum/different_frontiers
+=== RUN   TestCommitQuorum/two_of_three
+--- PASS: TestCommitQuorum (0.00s)
+    --- PASS: TestCommitQuorum/half_of_four (0.00s)
+    --- PASS: TestCommitQuorum/three_of_four (0.00s)
+    --- PASS: TestCommitQuorum/different_frontiers (0.00s)
+    --- PASS: TestCommitQuorum/two_of_three (0.00s)
+=== RUN   TestCommitFrontiers
+--- PASS: TestCommitFrontiers (0.02s)
+PASS
+ok  	6.5840/raft1	1.034s
