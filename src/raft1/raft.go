@@ -680,7 +680,10 @@ func (rf *Raft) advanceCommitIndex() {
 	tmp := make([]int, n)
 	copy(tmp, rf.matchIndex)
 	sort.Ints(tmp)
-	N := tmp[n/2] //majority
+	// A strict majority must have replicated N. With ascending indices the
+	// largest such value is the first element of the top quorum entries.
+	quorum := n/2 + 1
+	N := tmp[n-quorum]
 	if N > rf.commitIndex && N <= rf.lastLogIndex() && rf.entryAt(N).Term == rf.currentTerm {
 		rf.commitIndex = N
 		rf.applyCond.Signal()
